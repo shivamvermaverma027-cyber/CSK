@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>QR Attendance Verification with Face Capture</title>
+    <style>
+        body { font-family: Arial, sans-serif; background: #f4f4f4; text-align: center; padding: 20px; }
+        .container { background: white; max-width: 500px; margin: auto; padding: 30px; border-radius: 10px; box-shadow: 0 0 10px rgba(0,0,0,0.2); }
+        button { background: #28a745; color: white; border: none; padding: 12px 25px; font-size: 18px; cursor: pointer; border-radius: 5px; margin-top: 10px; }
+        button:hover { background: #218838; }
+        .success { color: green; font-weight: bold; margin-top: 20px; }
+        .error { color: red; font-weight: bold; margin-top: 20px; }
+        #camera-container { display: none; margin-top: 20px; }
+        video { width: 100%; max-width: 400px; border-radius: 10px; transform: scaleX(-1); background: #000; }
+        canvas { display: none; }
+        .preview-img { width: 100%; max-width: 200px; border-radius: 10px; margin-top: 10px; border: 2px solid #28a745; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2>QR Attendance Verification</h2>
+    <p>Click below after scanning QR Code</p>
+
+    <button id="verify-btn" onclick="verifyLocation()">Verify Location</button>
+
+    <div id="camera-container">
+        <h3>Verify Face Identity</h3>
+        <video id="video" autoplay playsinline></video>
+        <br>
+        <button id="capture-btn" onclick="capturePhoto()" style="background: #007bff;">Click Photo</button>
+    </div>
+
+    <canvas id="canvas" width="400" height="300"></canvas>
+
+    <div id="result"></div>
+</div>
+
+<script>
+    // ================== STUDENT DATA ==================
+    const students = {
+        "ST001": { name: "Rahul", parent: "9026163741" },
+        "ST002": { name: "Aman", parent: "9554202034" },
+        "ST003": { name: "Karan", parent: "9876543210" },
+        "ST004": { name: "Priya", parent: "8765432109" }
+    };
+
+    // ================== LOCATION ==================
+    const allowedLat = 26.2386354;
+    const allowedLng = 82.2749856;
+    const allowedRadius = 50;
+
+    let globalStream = null;
+    let activeStudentId = "";
+    let activeStatus = "";
+
+    // ================== DISTANCE FUNCTION ==================
+    function getDistance(lat1, lon1, lat2, lon2) {
+        const R = 6371000;
+        const dLat = (lat2 - lat1) * Math.PI / 180;
+        const dLon = (lon2 - lon1) * Math.PI / 180;
+        const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) + Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+        const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+        return R * c;
+    }
+
+    // ================== STEP 1: VERIFY LOCATION & TRIGGER CAMERA ==================
+    function verifyLocation() {
+        const result = document.getElementById("result");
+        const currentStudentId = prompt("Please enter your Student ID (e.g., ST001):");
+
+        if (!currentStudentId) {
+            result.innerHTML = "<p class='error'>❌ ID daalna zaroori hai.</p>";
+            return;
+        }
+
+        if (!students[currentStudentId]) {
+            result.innerHTML = "<p class='error'>❌ Galat Student ID! Attendance nahi lagayi gayi.</p>";
+            return;
+        }
+
+        if (!navigator.geolocation) {
+            result.innerHTML = "<p class='error'>GPS not supported.</p>";
+            return;
+        }
+
+        result.innerHTML = "<p style='color: blue;'>Checking location...</p>";
+
+        navigator.geolocation.getCurrentPosition(function (position) {
+            const distance = getDistance(position.coords.latitude, position.coords.longitude, allowedLat, allowedLng);
+
+            if (distance <= allowedRadius) {
+                activeStudentId = currentStudentId;
+                startCamera();
+            } else {
+                result.innerHTML = "<p class='error'>❌ Access Denied. You are outside the allowed location.</p>";
+            }
+        }, function () {
+            result.innerHTML = "<p class='error'>Location Permission Required.</p>";
+        });
+    }
+
+    // ================== STEP 2: OPEN FRONT CAMERA ==================
+    function startCamera() {
+        const cameraContainer = document.getElementById("camera-container");
+        const result = document.getElementById("result");
+
+        result.innerHTML = "<p style='color: green;'>Location Verified! Opening Camera...</p>";
+        cameraContainer.style.display = "block";
+        document.getElementById("verify-btn").style.display = "none";
+
+        navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" } })
+            .then(function (stream) {
+                globalStream = stream;
+                document.getElementById("video").srcObject = stream;
+            })
+            .catch(function () {
+                result.innerHTML = "<p class='error'>❌ Camera Access Denied or Not Found.</p>";
+            });
+    }
+
+    // ================== STEP 3: CAPTURE FACE PHOTO & SEND WHATSAPP ==================
+    function capturePhoto() {
+        const video = document.getElementById("video");
+        const canvas = document.getElementById("canvas");
+        const context = canvas.getContext("2d");
+        const result = document.getElementById("result");
+
+        context.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+        if (globalStream) {
+            globalStream.getTracks().forEach(track => track.stop());
+        }
+        document.getElementById("camera-container").style.display = "none";
+
+        const photoDataUrl = canvas.toDataURL("image/jpeg");
+        const photoNumber = "IMG-" + Date.now() + "-" + Math.floor(1000 + Math.random() * 9000);
+
+        const student = students[activeStudentId];
+        const today = new Date().toISOString().split('T')[0];
+        const storageKey = `attendance_${activeStudentId}_${today}`;
+        let attendanceCount = parseInt(localStorage.getItem(storageKey)) || 0;
+
+        if (attendanceCount >= 25) {
+            result.innerHTML = "<p class='error'>❌ Aaj ki limit khatam!</p>";
+            document.getElementById("verify-btn").style.display = "inline-block";
+            return;
+        }
+
+        attendanceCount++;
+        localStorage.setItem(storageKey, attendanceCount);
+        activeStatus = (attendanceCount === 1) ? "ENTRY" : "EXIT";
+
+        result.innerHTML = `
+            <p class="success">✅ Attendance Marked Successfully (${activeStatus})</p>
+            <img src="${photoDataUrl}" class="preview-img" alt="Captured Face"><br>
+            <p><b>Student ID:</b> ${activeStudentId}</p>
+            <p><b>Name:</b> ${student.name}</p>
+            <p><b>Status:</b> ${activeStatus}</p>
+            <p><b>Photo Reference No:</b> ${photoNumber}</p>
+            <p id="upload-status" style="color: blue; font-size:14px;">Uploading photo to cloud...</p>
+        `;
+
+        // ================== CLOUDINARY UPLOAD CONFIGURATION ==================
+        const CLOUDINARY_URL = "https://api.cloudinary.com/v1_1/dzxw4vxpj/image/upload";
+        const CLOUDINARY_UPLOAD_PRESET = "176173983799991PRESET_NAME_dzxw4vxpj";
+
+        const formData = new FormData();
+        formData.append("file", photoDataUrl);
+        formData.append("upload_preset", CLOUDINARY_UPLOAD_PRESET);
+
+        fetch(CLOUDINARY_URL, {
+            method: "POST",
+            body: formData
+        })
+        .then(response => {
+            if (!response.ok) throw new Error("Cloudinary returned status " + response.status);
+            return response.json();
+        })
+        .then(data => {
+            if(data.secure_url) {
+                document.getElementById("upload-status").innerHTML = "<span class='success'>➔ Photo Uploaded! Redirecting to WhatsApp...</span>";
+                sendWhatsAppMessage(student, photoNumber, data.secure_url);
+            } else {
+                throw new Error("Secure URL missing in response");
+            }
+        })
+        .catch(err => {
+            console.error("Upload Error:", err);
+            document.getElementById("upload-status").innerHTML = "<span class='error'>⚠️ Photo link generate nahi ho paya, sending text only...</span>";
+            setTimeout(() => {
+                sendWhatsAppMessage(student, photoNumber, "Link unavailable");
+            }, 1500);
+        });
+    }
+
+    // ================== WHATSAPP SEND FUNCTION ==================
+    function sendWhatsAppMessage(student, photoNumber, photoLink) {
+        const today = new Date().toISOString().split('T')[0];
+        const currentTime = new Date().toLocaleTimeString();
+        const uniqueToken = Math.floor(1000 + Math.random() * 9000);
+
+        const message = `Hello Parent,
+
+Attendance Marked Successfully.
+
+Student ID: ${activeStudentId}
+Student Name: ${student.name}
+Status: ${activeStatus}
+Time: ${currentTime}
+Face Security Code: ${uniqueToken}-${today}
+Photo Reference Number: ${photoNumber}
+Photo Link: ${photoLink}`;
+
+        window.open(`https://wa.me/91${student.parent}?text=${encodeURIComponent(message)}`, "_blank");
+        document.getElementById("verify-btn").style.display = "inline-block";
+    }
+</script>
+</body>
+</html>

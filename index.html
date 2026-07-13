@@ -4,6 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>QR Attendance Verification with Face Capture</title>
+    <!-- jsPDF Library for PDF Generation -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <style>
         body { font-family: Arial, sans-serif; background: #f4f4f4; text-align: center; padding: 20px; }
         .container { background: white; max-width: 500px; margin: auto; padding: 30px; border-radius: 10px; box-shadow: 0 0 10px rgba(0,0,0,0.2); }
@@ -15,6 +17,8 @@
         video { width: 100%; max-width: 400px; border-radius: 10px; transform: scaleX(-1); background: #000; }
         canvas { display: none; }
         .preview-img { width: 100%; max-width: 200px; border-radius: 10px; margin-top: 10px; border: 2px solid #28a745; }
+        .send-btn { background: #ffc107; color: black; font-weight: bold; margin-top: 15px; }
+        .send-btn:hover { background: #e0a800; }
     </style>
 </head>
 <body>
@@ -47,13 +51,14 @@
     };
 
     // ================== LOCATION ==================
-    const allowedLat = 26.2386354;
-    const allowedLng = 82.2749856;
-    const allowedRadius = 50;
+    const allowedLat = 26.238160;
+    const allowedLng = 82.275263;
+    const allowedRadius = 5000;
 
     let globalStream = null;
     let activeStudentId = "";
     let activeStatus = "";
+    let extraMessageInfo = ""; 
 
     // ================== DISTANCE FUNCTION ==================
     function getDistance(lat1, lon1, lat2, lon2) {
@@ -63,6 +68,20 @@
         const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) + Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
         const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
         return R * c;
+    }
+
+    // ================== DURATION CALCULATOR ==================
+    function calculateDuration(ms) {
+        const totalSeconds = Math.floor(ms / 1000);
+        const hours = Math.floor(totalSeconds / 3600);
+        const minutes = Math.floor((totalSeconds % 3600) / 60);
+        const seconds = totalSeconds % 60;
+
+        let result = "";
+        if (hours > 0) result += `${hours} Ghante `;
+        if (minutes > 0 || hours > 0) result += `${minutes} Mins `;
+        result += `${seconds} Secs`;
+        return result;
     }
 
     // ================== STEP 1: VERIFY LOCATION & TRIGGER CAMERA ==================
@@ -120,7 +139,7 @@
             });
     }
 
-    // ================== STEP 3: CAPTURE FACE PHOTO & SEND WHATSAPP ==================
+    // ================== STEP 3: CAPTURE FACE PHOTO & GENERATE PDF ==================
     function capturePhoto() {
         const video = document.getElementById("video");
         const canvas = document.getElementById("canvas");
@@ -138,19 +157,49 @@
         const photoNumber = "IMG-" + Date.now() + "-" + Math.floor(1000 + Math.random() * 9000);
 
         const student = students[activeStudentId];
-        const today = new Date().toISOString().split('T')[0];
-        const storageKey = `attendance_${activeStudentId}_${today}`;
-        let attendanceCount = parseInt(localStorage.getItem(storageKey)) || 0;
+        const now = new Date();
+        const todayStr = now.toISOString().split('T')[0];
+        const currentTime = now.toLocaleTimeString();
 
-        if (attendanceCount >= 25) {
-            result.innerHTML = "<p class='error'>❌ Aaj ki limit khatam!</p>";
-            document.getElementById("verify-btn").style.display = "inline-block";
-            return;
+        const lastTypeKey = `last_type_${activeStudentId}`;
+        const lastTimeKey = `last_time_${activeStudentId}`;
+        const lastDateKey = `last_date_${activeStudentId}`;
+
+        let lastType = localStorage.getItem(lastTypeKey);
+        let lastTime = parseInt(localStorage.getItem(lastTimeKey)) || 0;
+        let lastDate = localStorage.getItem(lastDateKey);
+
+        extraMessageInfo = ""; 
+
+        if (lastType === "ENTRY" && lastDate !== todayStr) {
+            activeStatus = "ENTRY";
+            const missedDuration = now.getTime() - lastTime;
+            extraMessageInfo = ` (Kal aap EXIT bhool gaye the. Kul avadhi: ${calculateDuration(missedDuration)})`;
+
+            localStorage.setItem(lastTypeKey, "ENTRY");
+            localStorage.setItem(lastTimeKey, now.getTime());
+            localStorage.setItem(lastDateKey, todayStr);
         }
+        else if (!lastType || lastType === "EXIT") {
+            activeStatus = "ENTRY";
 
-        attendanceCount++;
-        localStorage.setItem(storageKey, attendanceCount);
-        activeStatus = (attendanceCount === 1) ? "ENTRY" : "EXIT";
+            if (lastType === "EXIT" && lastTime > 0 && (now.getTime() - lastTime) < 86400000) {
+                const awayDuration = now.getTime() - lastTime;
+                extraMessageInfo = ` (Location se door the: ${calculateDuration(awayDuration)})`;
+            }
+
+            localStorage.setItem(lastTypeKey, "ENTRY");
+            localStorage.setItem(lastTimeKey, now.getTime());
+            localStorage.setItem(lastDateKey, todayStr);
+        }
+        else if (lastType === "ENTRY" && lastDate === todayStr) {
+            activeStatus = "EXIT";
+            const durationMs = now.getTime() - lastTime;
+            extraMessageInfo = ` Total Duration Today: ${calculateDuration(durationMs)}`;
+
+            localStorage.setItem(lastTypeKey, "EXIT");
+            localStorage.setItem(lastTimeKey, now.getTime());
+        }
 
         result.innerHTML = `
             <p class="success">✅ Attendance Marked Successfully (${activeStatus})</p>
@@ -158,16 +207,52 @@
             <p><b>Student ID:</b> ${activeStudentId}</p>
             <p><b>Name:</b> ${student.name}</p>
             <p><b>Status:</b> ${activeStatus}</p>
-            <p><b>Photo Reference No:</b> ${photoNumber}</p>
-            <p id="upload-status" style="color: blue; font-size:14px;">Uploading photo to cloud...</p>
+            <p style="color: purple; font-weight: bold;">${extraMessageInfo}</p>
+            <p id="upload-status" style="color: blue; font-size:14px;">Generating secure attendance PDF report...</p>
         `;
 
-        // ================== CLOUDINARY UPLOAD CONFIGURATION ==================
-        const CLOUDINARY_URL = "https://api.cloudinary.com/v1_1/dzxw4vxpj/image/upload";
+        // ================== GENERATE PDF USING jspdf ==================
+        const { jsPDF } = window.jspdf;
+        const doc = new jsPDF();
+
+        doc.setFont("Helvetica", "bold");
+        doc.setFontSize(20);
+        doc.text("Official Attendance Verification Report", 20, 25);
+        
+        doc.setLineWidth(0.5);
+        doc.line(20, 30, 190, 30);
+
+        doc.setFont("Helvetica", "normal");
+        doc.setFontSize(14);
+        doc.text(`Student ID: ${activeStudentId}`, 20, 45);
+        doc.text(`Student Name: ${student.name}`, 20, 55);
+        doc.text(`Status: ${activeStatus}`, 20, 65);
+        doc.text(`Date: ${todayStr}`, 20, 75);
+        doc.text(`Verification Time: ${currentTime}`, 20, 85);
+        if(extraMessageInfo) {
+            doc.setFontSize(11);
+            doc.setTextColor(128, 0, 128);
+            doc.text(`Additional Info: ${extraMessageInfo}`, 20, 95);
+            doc.setTextColor(0, 0, 0);
+            doc.setFontSize(14);
+        }
+
+        doc.text("Verified Face Identity Capture:", 20, 110);
+        // Canvas Image ko PDF me embedded karna
+        doc.addImage(photoDataUrl, 'JPEG', 20, 115, 100, 75);
+        
+        doc.setFontSize(10);
+        doc.text(`Reference Security Token: PDF-${Date.now()}`, 20, 205);
+
+        // PDF ko Blob (Binary) me convert karna upload karne ke liye
+        const pdfBlob = doc.output('blob');
+
+        // ================== CLOUDINARY UPLOAD CONFIGURATION (FOR PDF) ==================
+        const CLOUDINARY_URL = "https://api.cloudinary.com/v1_1/dzxw4vxpj/raw/upload"; // Raw use kiya kyuki pdf file hai
         const CLOUDINARY_UPLOAD_PRESET = "176173983799991PRESET_NAME_dzxw4vxpj";
 
         const formData = new FormData();
-        formData.append("file", photoDataUrl);
+        formData.append("file", pdfBlob, `Attendance_${activeStudentId}_${todayStr}.pdf`);
         formData.append("upload_preset", CLOUDINARY_UPLOAD_PRESET);
 
         fetch(CLOUDINARY_URL, {
@@ -175,45 +260,47 @@
             body: formData
         })
         .then(response => {
-            if (!response.ok) throw new Error("Cloudinary returned status " + response.status);
+            if (!response.ok) throw new Error("Cloudinary status " + response.status);
             return response.json();
         })
         .then(data => {
             if(data.secure_url) {
-                document.getElementById("upload-status").innerHTML = "<span class='success'>➔ Photo Uploaded! Redirecting to WhatsApp...</span>";
-                sendWhatsAppMessage(student, photoNumber, data.secure_url);
+                document.getElementById("upload-status").innerHTML = "<span class='success'>➔ Secure PDF Report Uploaded! Click below to send.</span>";
+                
+                // Manual sending button banana aur dynamic data set karna
+                createManualSendButton(student, todayStr, currentTime, data.secure_url);
             } else {
-                throw new Error("Secure URL missing in response");
+                throw new Error("URL missing");
             }
         })
         .catch(err => {
             console.error("Upload Error:", err);
-            document.getElementById("upload-status").innerHTML = "<span class='error'>⚠️ Photo link generate nahi ho paya, sending text only...</span>";
-            setTimeout(() => {
-                sendWhatsAppMessage(student, photoNumber, "Link unavailable");
-            }, 1500);
+            document.getElementById("upload-status").innerHTML = "<span class='error'>⚠️ PDF Link generate nahi ho paya. Text format me open karein.</span>";
+            createManualSendButton(student, todayStr, currentTime, "PDF Upload Failed");
         });
     }
 
-    // ================== WHATSAPP SEND FUNCTION ==================
-    function sendWhatsAppMessage(student, photoNumber, photoLink) {
-        const today = new Date().toISOString().split('T')[0];
-        const currentTime = new Date().toLocaleTimeString();
-        const uniqueToken = Math.floor(1000 + Math.random() * 9000);
+    // ================== MANUAL SEND SYSTEM GENERATOR ==================
+    function createManualSendButton(student, date, time, pdfLink) {
+        const result = document.getElementById("result");
+        
+        // Final text structure jo parent ke phone par share hogi
+        const shareText = `Dear Parent, Attendance Verified for ${student.name} (ID: ${activeStudentId}). Status: ${activeStatus}. Time: ${time}, Date: ${date}. View verified document report here: ${pdfLink}`;
+        
+        // Manual button text aur event mapping
+        const sendBtn = document.createElement("button");
+        sendBtn.className = "send-btn";
+        sendBtn.innerText = "✉️ Send PDF Report to Parent";
+        sendBtn.onclick = function() {
+            // Mobile standard SMS gateway intent invoke karna number ke sath
+            const smsUrl = `sms:${student.parent}?body=${encodeURIComponent(shareText)}`;
+            window.location.href = smsUrl;
+        };
 
-        const message = `Hello Parent,
-
-Attendance Marked Successfully.
-
-Student ID: ${activeStudentId}
-Student Name: ${student.name}
-Status: ${activeStatus}
-Time: ${currentTime}
-Face Security Code: ${uniqueToken}-${today}
-Photo Reference Number: ${photoNumber}
-Photo Link: ${photoLink}`;
-
-        window.open(`https://wa.me/91${student.parent}?text=${encodeURIComponent(message)}`, "_blank");
+        result.appendChild(document.createElement("br"));
+        result.appendChild(sendBtn);
+        
+        // Dubara naye student ke liye main button active karna
         document.getElementById("verify-btn").style.display = "inline-block";
     }
 </script>

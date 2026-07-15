@@ -57,7 +57,7 @@
     let activeStudentId = "";
     let activeStatus = "";
     let extraMessageInfo = ""; 
-    let globalPhotoLink = "Link unavailable"; // Link store karne ke liye global variable
+    let globalPhotoLink = "Link unavailable"; 
 
     // ================== DISTANCE FUNCTION ==================
     function getDistance(lat1, lon1, lat2, lon2) {
@@ -209,7 +209,7 @@
             <p style="color: purple; font-weight: bold;">${extraMessageInfo}</p>
             <p><b>Photo Reference No:</b> ${photoNumber}</p>
             <p id="upload-status" style="color: blue; font-size:14px;">Generating photo link...</p>
-            <!-- Naya Manual SMS Send Button -->
+            <!-- SMS send karne ke liye manual button -->
             <button id="manual-sms-btn" class="sms-btn" onclick="triggerManualSMS('${photoNumber}')" style="display:none;">Send SMS to Parent</button>
         `;
 
@@ -249,39 +249,33 @@
     // ================== TRIGGER BUTTON CLICK FUNCTION ==================
     function triggerManualSMS(photoNumber) {
         const student = students[activeStudentId];
-        document.getElementById("upload-status").innerHTML = "<p style='color: blue;'>Sending SMS...</p>";
-        document.getElementById("manual-sms-btn").style.display = "none"; // Ek baar click hone par button hide hoga
+        document.getElementById("upload-status").innerHTML = "<p style='color: green;'>Opening your Device Messages App...</p>";
         sendSMSMessage(student, photoNumber, globalPhotoLink);
     }
 
-    // ================== SMS GATEWAY FUNCTION ==================
+    // ================== NATIVE SMS APP LAUNCHER (NO API KEY REQUIRED) ==================
     function sendSMSMessage(student, photoNumber, photoLink) {
         const today = new Date().toISOString().split('T')[0];
         const currentTime = new Date().toLocaleTimeString();
         const uniqueToken = Math.floor(1000 + Math.random() * 9000);
 
+        // SMS ka text format
         const messageText = `Attendance Verified. ID: ${activeStudentId}, Name: ${student.name}, Status: ${activeStatus}.${extraMessageInfo}, Time: ${currentTime}, Code: ${uniqueToken}-${today}, Photo: ${photoLink}`;
 
-        const apiKey = "L3ubCJQetAhofnq7wGyvKdrpVgOH0D5WzIUMXSmYl4Zsx68Ei17wxec3fKGEXmJtbQzAhiRZkpML2UT4"; 
-        const url = `https://www.fast2sms.com/dev/bulkV2?authorization=${apiKey}&route=v3&sender_id=TXTIND&message=${encodeURIComponent(messageText)}&language=english&flash=0&numbers=${student.parent}`;
+        // iOS aur Android dono devices ke liye compatibility check
+        const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+        const separator = isIOS ? '&' : '?';
+        
+        // Native SMS Link create karna
+        const smsUrl = `sms:${student.parent}${separator}body=${encodeURIComponent(messageText)}`;
 
-        fetch(url, { method: "GET" })
-        .then(res => res.json())
-        .then(response => {
-            if(response.return === true) {
-                document.getElementById("upload-status").innerHTML = "<span class='success'>➔ SMS sent successfully to parent!</span>";
-            } else {
-                document.getElementById("upload-status").innerHTML = "<span class='error'>❌ SMS Gateway Error: " + response.message + "</span>";
-                document.getElementById("manual-sms-btn").style.display = "inline-block"; // Error aane par button wapas dikhega
-            }
-            document.getElementById("verify-btn").style.display = "inline-block";
-        })
-        .catch(err => {
-            console.error("SMS Error:", err);
-            document.getElementById("upload-status").innerHTML = "<span class='error'>❌ SMS request failed. Check internet.</span>";
-            document.getElementById("manual-sms-btn").style.display = "inline-block";
-            document.getElementById("verify-btn").style.display = "inline-block";
-        });
+        // Device ka default Messaging App open karna
+        window.location.href = smsUrl;
+
+        // UI Reset
+        document.getElementById("upload-status").innerHTML = "<span class='success'>➔ SMS app opened! Send it to complete.</span>";
+        document.getElementById("manual-sms-btn").style.display = "inline-block";
+        document.getElementById("verify-btn").style.display = "inline-block";
     }
 </script>
 </body>

@@ -4,8 +4,6 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>QR Attendance Verification with Face Capture</title>
-    <!-- jsPDF Library for PDF Generation -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <style>
         body { font-family: Arial, sans-serif; background: #f4f4f4; text-align: center; padding: 20px; }
         .container { background: white; max-width: 500px; margin: auto; padding: 30px; border-radius: 10px; box-shadow: 0 0 10px rgba(0,0,0,0.2); }
@@ -17,8 +15,8 @@
         video { width: 100%; max-width: 400px; border-radius: 10px; transform: scaleX(-1); background: #000; }
         canvas { display: none; }
         .preview-img { width: 100%; max-width: 200px; border-radius: 10px; margin-top: 10px; border: 2px solid #28a745; }
-        .send-btn { background: #ffc107; color: black; font-weight: bold; margin-top: 15px; }
-        .send-btn:hover { background: #e0a800; }
+        .sms-btn { background: #ffc107; color: black; font-weight: bold; margin-top: 15px; }
+        .sms-btn:hover { background: #e0a800; }
     </style>
 </head>
 <body>
@@ -59,6 +57,7 @@
     let activeStudentId = "";
     let activeStatus = "";
     let extraMessageInfo = ""; 
+    let globalPhotoLink = "Link unavailable"; // Link store karne ke liye global variable
 
     // ================== DISTANCE FUNCTION ==================
     function getDistance(lat1, lon1, lat2, lon2) {
@@ -139,7 +138,7 @@
             });
     }
 
-    // ================== STEP 3: CAPTURE FACE PHOTO & GENERATE PDF ==================
+    // ================== STEP 3: CAPTURE FACE PHOTO & UPLOAD ==================
     function capturePhoto() {
         const video = document.getElementById("video");
         const canvas = document.getElementById("canvas");
@@ -157,9 +156,9 @@
         const photoNumber = "IMG-" + Date.now() + "-" + Math.floor(1000 + Math.random() * 9000);
 
         const student = students[activeStudentId];
+
         const now = new Date();
         const todayStr = now.toISOString().split('T')[0];
-        const currentTime = now.toLocaleTimeString();
 
         const lastTypeKey = `last_type_${activeStudentId}`;
         const lastTimeKey = `last_time_${activeStudentId}`;
@@ -208,51 +207,18 @@
             <p><b>Name:</b> ${student.name}</p>
             <p><b>Status:</b> ${activeStatus}</p>
             <p style="color: purple; font-weight: bold;">${extraMessageInfo}</p>
-            <p id="upload-status" style="color: blue; font-size:14px;">Generating secure attendance PDF report...</p>
+            <p><b>Photo Reference No:</b> ${photoNumber}</p>
+            <p id="upload-status" style="color: blue; font-size:14px;">Generating photo link...</p>
+            <!-- Naya Manual SMS Send Button -->
+            <button id="manual-sms-btn" class="sms-btn" onclick="triggerManualSMS('${photoNumber}')" style="display:none;">Send SMS to Parent</button>
         `;
 
-        // ================== GENERATE PDF USING jspdf ==================
-        const { jsPDF } = window.jspdf;
-        const doc = new jsPDF();
-
-        doc.setFont("Helvetica", "bold");
-        doc.setFontSize(20);
-        doc.text("Official Attendance Verification Report", 20, 25);
-        
-        doc.setLineWidth(0.5);
-        doc.line(20, 30, 190, 30);
-
-        doc.setFont("Helvetica", "normal");
-        doc.setFontSize(14);
-        doc.text(`Student ID: ${activeStudentId}`, 20, 45);
-        doc.text(`Student Name: ${student.name}`, 20, 55);
-        doc.text(`Status: ${activeStatus}`, 20, 65);
-        doc.text(`Date: ${todayStr}`, 20, 75);
-        doc.text(`Verification Time: ${currentTime}`, 20, 85);
-        if(extraMessageInfo) {
-            doc.setFontSize(11);
-            doc.setTextColor(128, 0, 128);
-            doc.text(`Additional Info: ${extraMessageInfo}`, 20, 95);
-            doc.setTextColor(0, 0, 0);
-            doc.setFontSize(14);
-        }
-
-        doc.text("Verified Face Identity Capture:", 20, 110);
-        // Canvas Image ko PDF me embedded karna
-        doc.addImage(photoDataUrl, 'JPEG', 20, 115, 100, 75);
-        
-        doc.setFontSize(10);
-        doc.text(`Reference Security Token: PDF-${Date.now()}`, 20, 205);
-
-        // PDF ko Blob (Binary) me convert karna upload karne ke liye
-        const pdfBlob = doc.output('blob');
-
-        // ================== CLOUDINARY UPLOAD CONFIGURATION (FOR PDF) ==================
-        const CLOUDINARY_URL = "https://api.cloudinary.com/v1_1/dzxw4vxpj/raw/upload"; // Raw use kiya kyuki pdf file hai
+        // ================== CLOUDINARY UPLOAD CONFIGURATION ==================
+        const CLOUDINARY_URL = "https://api.cloudinary.com/v1_1/dzxw4vxpj/image/upload";
         const CLOUDINARY_UPLOAD_PRESET = "176173983799991PRESET_NAME_dzxw4vxpj";
 
         const formData = new FormData();
-        formData.append("file", pdfBlob, `Attendance_${activeStudentId}_${todayStr}.pdf`);
+        formData.append("file", photoDataUrl);
         formData.append("upload_preset", CLOUDINARY_UPLOAD_PRESET);
 
         fetch(CLOUDINARY_URL, {
@@ -260,48 +226,62 @@
             body: formData
         })
         .then(response => {
-            if (!response.ok) throw new Error("Cloudinary status " + response.status);
+            if (!response.ok) throw new Error("Cloudinary returned status " + response.status);
             return response.json();
         })
         .then(data => {
             if(data.secure_url) {
-                document.getElementById("upload-status").innerHTML = "<span class='success'>➔ Secure PDF Report Uploaded! Click below to send.</span>";
-                
-                // Manual sending button banana aur dynamic data set karna
-                createManualSendButton(student, todayStr, currentTime, data.secure_url);
+                globalPhotoLink = data.secure_url;
+                document.getElementById("upload-status").innerHTML = "<span class='success'>➔ Photo link generated! Click the button below to send SMS.</span>";
+                document.getElementById("manual-sms-btn").style.display = "inline-block";
             } else {
-                throw new Error("URL missing");
+                throw new Error("Secure URL missing in response");
             }
         })
         .catch(err => {
             console.error("Upload Error:", err);
-            document.getElementById("upload-status").innerHTML = "<span class='error'>⚠️ PDF Link generate nahi ho paya. Text format me open karein.</span>";
-            createManualSendButton(student, todayStr, currentTime, "PDF Upload Failed");
+            globalPhotoLink = "Link unavailable";
+            document.getElementById("upload-status").innerHTML = "<span class='error'>⚠️ Photo link generate nahi ho paya, text-only SMS button ready.</span>";
+            document.getElementById("manual-sms-btn").style.display = "inline-block";
         });
     }
 
-    // ================== MANUAL SEND SYSTEM GENERATOR ==================
-    function createManualSendButton(student, date, time, pdfLink) {
-        const result = document.getElementById("result");
-        
-        // Final text structure jo parent ke phone par share hogi
-        const shareText = `Dear Parent, Attendance Verified for ${student.name} (ID: ${activeStudentId}). Status: ${activeStatus}. Time: ${time}, Date: ${date}. View verified document report here: ${pdfLink}`;
-        
-        // Manual button text aur event mapping
-        const sendBtn = document.createElement("button");
-        sendBtn.className = "send-btn";
-        sendBtn.innerText = "✉️ Send PDF Report to Parent";
-        sendBtn.onclick = function() {
-            // Mobile standard SMS gateway intent invoke karna number ke sath
-            const smsUrl = `sms:${student.parent}?body=${encodeURIComponent(shareText)}`;
-            window.location.href = smsUrl;
-        };
+    // ================== TRIGGER BUTTON CLICK FUNCTION ==================
+    function triggerManualSMS(photoNumber) {
+        const student = students[activeStudentId];
+        document.getElementById("upload-status").innerHTML = "<p style='color: blue;'>Sending SMS...</p>";
+        document.getElementById("manual-sms-btn").style.display = "none"; // Ek baar click hone par button hide hoga
+        sendSMSMessage(student, photoNumber, globalPhotoLink);
+    }
 
-        result.appendChild(document.createElement("br"));
-        result.appendChild(sendBtn);
-        
-        // Dubara naye student ke liye main button active karna
-        document.getElementById("verify-btn").style.display = "inline-block";
+    // ================== SMS GATEWAY FUNCTION ==================
+    function sendSMSMessage(student, photoNumber, photoLink) {
+        const today = new Date().toISOString().split('T')[0];
+        const currentTime = new Date().toLocaleTimeString();
+        const uniqueToken = Math.floor(1000 + Math.random() * 9000);
+
+        const messageText = `Attendance Verified. ID: ${activeStudentId}, Name: ${student.name}, Status: ${activeStatus}.${extraMessageInfo}, Time: ${currentTime}, Code: ${uniqueToken}-${today}, Photo: ${photoLink}`;
+
+        const apiKey = "L3ubCJQetAhofnq7wGyvKdrpVgOH0D5WzIUMXSmYl4Zsx68Ei17wxec3fKGEXmJtbQzAhiRZkpML2UT4"; 
+        const url = `https://www.fast2sms.com/dev/bulkV2?authorization=${apiKey}&route=v3&sender_id=TXTIND&message=${encodeURIComponent(messageText)}&language=english&flash=0&numbers=${student.parent}`;
+
+        fetch(url, { method: "GET" })
+        .then(res => res.json())
+        .then(response => {
+            if(response.return === true) {
+                document.getElementById("upload-status").innerHTML = "<span class='success'>➔ SMS sent successfully to parent!</span>";
+            } else {
+                document.getElementById("upload-status").innerHTML = "<span class='error'>❌ SMS Gateway Error: " + response.message + "</span>";
+                document.getElementById("manual-sms-btn").style.display = "inline-block"; // Error aane par button wapas dikhega
+            }
+            document.getElementById("verify-btn").style.display = "inline-block";
+        })
+        .catch(err => {
+            console.error("SMS Error:", err);
+            document.getElementById("upload-status").innerHTML = "<span class='error'>❌ SMS request failed. Check internet.</span>";
+            document.getElementById("manual-sms-btn").style.display = "inline-block";
+            document.getElementById("verify-btn").style.display = "inline-block";
+        });
     }
 </script>
 </body>
